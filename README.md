@@ -11,6 +11,14 @@ A Model Context Protocol (MCP) server for [Docmost](https://docmost.com/), enabl
 - **`delete_page` / `delete_pages`**: Delete single or multiple pages at once.
 - **`move_page`**: Organize pages hierarchically by moving them to a new parent or root.
 
+### Files
+
+- **`upload_attachment`**: Upload a file (image, PDF, office document, …) to a page. By default the file is added to the end of the page – images as image, other files as file card – without touching the rest of the page.
+  - Input: `pageId` and either `contentBase64` + `fileName`, or `filePath` (a file on the machine where the server runs). Optional `display`: `auto` (default), `image`, `file` or `none` (upload only).
+  - Output: attachment `id`, `fileName`, `fileSize`, `mimeType`, download `url`, and an `html` line that shows the file when placed in `update_page` content.
+  - Clear errors for: file not found, file too large (Docmost's `FILE_UPLOAD_SIZE_LIMIT`), page not found, no edit permission.
+  - Uses `POST /api/files/upload`, the same endpoint as Docmost's editor.
+
 ### Exploration & Retrieval
 
 - **`search`**: Full-text search across spaces with optional space filtering (`query`, `spaceId`).
@@ -23,6 +31,9 @@ A Model Context Protocol (MCP) server for [Docmost](https://docmost.com/), enabl
 ### Technical Details
 
 - **Automatic Markdown Conversion**: Page content is automatically converted from Docmost's internal ProseMirror/TipTap JSON format to clean Markdown for easy agent consumption. Supports all Docmost extensions including callouts, task lists, math blocks, embeds, and more.
+- **Files and images survive updates**: `get_page` returns file cards, PDF viewers and uploaded images as single HTML lines (e.g. `<div data-type="attachment" ...>`). When that content is sent back with `update_page`, they stay on the page.
+- **Task lists**: `- [ ]` / `- [x]` in Markdown become Docmost checklists.
+- **Automatic re-login**: when the Docmost session expires, the server logs in again and retries once.
 - **Smart Import API**: Uses Docmost's import API to ensure clean Markdown-to-ProseMirror conversion when creating pages.
 - **Child Preservation**: The `update_page` tool creates a new page ID but effectively simulates an in-place update by reparenting existing child pages to the new version.
 - **Pagination Support**: Automatically handles pagination for large datasets (spaces, pages, groups).
@@ -42,6 +53,18 @@ This server requires the following environment variables to be set:
 - `DOCMOST_API_URL`: The full URL to your Docmost API (e.g., `https://docs.example.com/api`).
 - `DOCMOST_EMAIL`: The email address for authentication.
 - `DOCMOST_PASSWORD`: The password for authentication.
+
+Optional:
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `MCP_TRANSPORT` | `stdio` | `stdio` (started by the MCP client) or `http` (long-running service, see below) |
+| `MCP_AUTH_TOKEN` | – | Required for `http`. Clients send `Authorization: Bearer <token>`. Generate with `openssl rand -hex 32` |
+| `MCP_HTTP_HOST` | `127.0.0.1` | Address to listen on (`0.0.0.0` in the Docker image) |
+| `MCP_HTTP_PORT` | `3100` | Port to listen on |
+| `MCP_HTTP_PATH` | `/mcp` | Path of the MCP endpoint |
+| `MCP_HTTP_MAX_BODY_MB` | `70` | Largest request (Base64 makes files about 4/3 bigger) |
+| `MCP_UPLOAD_DIR` | – | Only allow `filePath` uploads from this folder. Over HTTP, `filePath` is disabled unless this is set |
 
 ## usage with Claude Desktop / generic MCP Client
 
@@ -63,6 +86,47 @@ Add the following to your MCP configuration (e.g. `claude_desktop_config.json`):
 }
 ```
 
+## Run as a service (Docker / HTTP)
+
+Instead of letting each client start the server, you can run it once as a service – for example in Docker next to Docmost on your home server. It then speaks MCP over HTTP ([Streamable HTTP](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#streamable-http)) and needs a token.
+
+```bash
+cp .env.example .env        # fill in DOCMOST_* and MCP_AUTH_TOKEN
+docker compose up -d --build
+curl http://localhost:3100/health   # {"status":"ok"}
+```
+
+If Docmost runs on the same Docker host, put both on the same network and use the internal address, e.g. `DOCMOST_API_URL=http://docmost:3000/api`. Download links in tool results still use Docmost's public `APP_URL`.
+
+**Connect a client**
+
+- **Claude Code**:
+  ```bash
+  claude mcp add --transport http docmost http://YOUR_SERVER:3100/mcp \
+    --header "Authorization: Bearer YOUR_TOKEN"
+  ```
+- **Claude Desktop** (needs a local bridge, [mcp-remote](https://www.npmjs.com/package/mcp-remote)):
+  ```json
+  {
+    "mcpServers": {
+      "docmost": {
+        "command": "npx",
+        "args": [
+          "-y", "mcp-remote", "http://YOUR_SERVER:3100/mcp",
+          "--allow-http", "--transport", "http-only",
+          "--header", "Authorization:${AUTH_HEADER}"
+        ],
+        "env": { "AUTH_HEADER": "Bearer YOUR_TOKEN" }
+      }
+    }
+  }
+  ```
+  `--allow-http` is only needed for plain `http://` addresses in your LAN or VPN.
+
+**Uploads over HTTP**: the server cannot see files on your computer, so the AI sends them as `contentBase64`. That works well for documents and images up to a few MB; very large files are better uploaded in the Docmost UI.
+
+**Security**: the token gives full access to everything the Docmost user can see and edit. Keep the port inside your LAN or VPN. Do not expose it to the internet without HTTPS and a proper authentication layer in front of it.
+
 ## Development
 
 ```bash
@@ -71,7 +135,17 @@ npm run watch
 
 # Build
 npm run build
+
+# Unit tests
+npm test
+
+# Integration tests against a throwaway Docmost in Docker
+docker compose -f test/docker-compose.yml up -d
+npm run test:integration
+docker compose -f test/docker-compose.yml down -v
 ```
+
+The integration tests start the MCP server over stdio and HTTP and check uploads, page content round trips and error messages against a real Docmost. Never point them at a real wiki.
 
 ## License
 
