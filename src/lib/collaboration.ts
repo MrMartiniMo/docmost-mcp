@@ -2,65 +2,46 @@ import { HocuspocusProvider } from "@hocuspocus/provider";
 import { TiptapTransformer } from "@hocuspocus/transformer";
 import * as Y from "yjs";
 import WebSocket from "ws";
-import { marked } from "marked";
-import { generateJSON } from "@tiptap/html";
-import { JSDOM } from "jsdom";
 import { tiptapExtensions } from "./tiptap-extensions.js";
+import { markdownToProseMirror } from "./markdown-to-prosemirror.js";
 
-// Setup DOM environment for Tiptap HTML parsing in Node.js
-const dom = new JSDOM("<!DOCTYPE html><html><body></body></html>");
-global.window = dom.window as any;
-global.document = dom.window.document;
-// @ts-ignore
-global.Element = dom.window.Element;
 // @ts-ignore
 global.WebSocket = WebSocket;
-// Navigator is read-only in newer Node versions and already exists
-// global.navigator = dom.window.navigator;
 
-export async function updatePageContentRealtime(
-  pageId: string,
-  markdownContent: string,
-  collabToken: string,
-  baseUrl: string,
-): Promise<void> {
-  console.error(`Starting realtime update for page ${pageId}`);
-  console.error(
-    `Token prefix: ${collabToken ? collabToken.substring(0, 5) : "NONE"}...`,
-  );
+// Re-exported for backwards compatibility
+export { convertTaskLists } from "./markdown-to-prosemirror.js";
 
-  // 1. Convert Markdown to HTML
-  const html = await marked.parse(markdownContent);
-
-  // 2. Convert HTML to ProseMirror JSON
-  const tiptapJson = generateJSON(html, tiptapExtensions);
-
-  // 3. Setup Hocuspocus Provider
-  const ydoc = new Y.Doc();
-
-  // Construct WebSocket URL
-  // Replace protocol
+/** Build the collaboration WebSocket URL (wss://host/collab) from the API URL. */
+export function collabUrlFromApiUrl(baseUrl: string): string {
   let wsUrl = baseUrl.replace(/^http/, "ws");
-
   try {
     const urlObj = new URL(wsUrl);
     // Remove /api suffix if present, as the websocket is mounted on root /collab
-    if (urlObj.pathname.endsWith("/api") || urlObj.pathname.endsWith("/api/")) {
-      urlObj.pathname = urlObj.pathname.replace(/\/api\/?$/, "");
-    }
-
-    // Set correct path to /collab
+    urlObj.pathname = urlObj.pathname.replace(/\/api\/?$/, "");
     urlObj.pathname = urlObj.pathname.replace(/\/$/, "") + "/collab";
-
-    wsUrl = urlObj.toString();
+    return urlObj.toString();
   } catch (e) {
     // Fallback if URL parsing fails
-    if (!wsUrl.endsWith("/collab")) {
-      wsUrl = wsUrl.replace(/\/$/, "") + "/collab";
-    }
+    return wsUrl.endsWith("/collab")
+      ? wsUrl
+      : wsUrl.replace(/\/$/, "") + "/collab";
   }
+}
 
-  console.error(`Connecting to WebSocket: ${wsUrl}`);
+/**
+ * Open the page's collaborative document, apply `mutate` once it is synced and
+ * keep the connection open briefly so Docmost can persist the change.
+ */
+function editPageRealtime(
+  pageId: string,
+  collabToken: string,
+  baseUrl: string,
+  mutate: (ydoc: Y.Doc) => void,
+): Promise<void> {
+  const wsUrl = collabUrlFromApiUrl(baseUrl);
+  console.error(`Connecting to WebSocket: ${wsUrl} (page ${pageId})`);
+
+  const ydoc = new Y.Doc();
 
   return new Promise<void>((resolve, reject) => {
     // Safety timeout
@@ -76,49 +57,17 @@ export async function updatePageContentRealtime(
       token: collabToken,
       // @ts-ignore - Required for Node.js environment
       WebSocketPolyfill: WebSocket as any,
-      onConnect: () => console.error("WS Connect"),
-      onDisconnect: (data) => console.error("WS Disconnect"),
-      onClose: (data) => console.error("WS Close"),
       onSynced: () => {
-        console.error("Connected and synced!");
         try {
-          // Prepare the new content in a separate doc
-          const tempDoc = TiptapTransformer.toYdoc(
-            tiptapJson,
-            "default",
-            tiptapExtensions,
-          );
-
-          // Apply update
-          ydoc.transact(() => {
-            const fragment = ydoc.getXmlFragment("default");
-            // 1. Clear existing content
-            if (fragment.length > 0) {
-              fragment.delete(0, fragment.length);
-            }
-
-            // 2. Apply new content from tempDoc
-            // Note: applyUpdate adds content. Since we cleared, it should effectively replace.
-            // However, applyUpdate merges structures based on IDs. tempDoc has new IDs.
-            const update = Y.encodeStateAsUpdate(tempDoc);
-            Y.applyUpdate(ydoc, update);
-          });
-
-          console.error(
-            "Content replaced. Returning success to user immediately (Background persistence)...",
-          );
-
-          // Clear safety timeout as we are successful
+          mutate(ydoc);
           clearTimeout(timer);
 
           // Resolve immediately so the user doesn't have to wait
           resolve();
 
           // Keep connection open in background for save/sync (Docmost has 10s debounce)
-          // The node process will keep running this timeout even after the tool returns
           setTimeout(() => {
             try {
-              console.error(`Closing background connection for page ${pageId}`);
               provider.destroy();
             } catch (err) {}
           }, 15000);
@@ -134,5 +83,62 @@ export async function updatePageContentRealtime(
         reject(new Error("Authentication failed for collaboration connection"));
       },
     });
+  });
+}
+
+/** Replace the whole page content with the given Markdown. */
+export async function updatePageContentRealtime(
+  pageId: string,
+  markdownContent: string,
+  collabToken: string,
+  baseUrl: string,
+): Promise<void> {
+  const tiptapJson = await markdownToProseMirror(markdownContent);
+
+  return editPageRealtime(pageId, collabToken, baseUrl, (ydoc) => {
+    // Prepare the new content in a separate doc
+    const tempDoc = TiptapTransformer.toYdoc(
+      tiptapJson,
+      "default",
+      tiptapExtensions,
+    );
+
+    ydoc.transact(() => {
+      const fragment = ydoc.getXmlFragment("default");
+      // 1. Clear existing content
+      if (fragment.length > 0) {
+        fragment.delete(0, fragment.length);
+      }
+      // 2. Apply new content from tempDoc (fresh IDs, so it effectively replaces)
+      Y.applyUpdate(ydoc, Y.encodeStateAsUpdate(tempDoc));
+    });
+  });
+}
+
+/** A ProseMirror node without children (e.g. image or attachment). */
+export interface AtomNode {
+  type: string;
+  attrs: Record<string, string | number | null | undefined>;
+}
+
+/**
+ * Append block nodes to the end of a page without touching the existing content.
+ */
+export async function appendNodesToPage(
+  pageId: string,
+  nodes: AtomNode[],
+  collabToken: string,
+  baseUrl: string,
+): Promise<void> {
+  return editPageRealtime(pageId, collabToken, baseUrl, (ydoc) => {
+    const fragment = ydoc.getXmlFragment("default");
+    const elements = nodes.map((node) => {
+      const el = new Y.XmlElement(node.type);
+      for (const [key, value] of Object.entries(node.attrs)) {
+        if (value !== null && value !== undefined) el.setAttribute(key, value as any);
+      }
+      return el;
+    });
+    ydoc.transact(() => fragment.insert(fragment.length, elements));
   });
 }
