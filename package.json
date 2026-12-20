@@ -1,6 +1,6 @@
 {
   "name": "docmost-mcp",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "A Model Context Protocol (MCP) server for Docmost, allowing AI agents to manage documentation spaces and pages.",
   "main": "build/index.js",
   "bin": {
@@ -48,5 +48,12 @@
     "@types/form-data": "^2.5.0",
     "@types/node": "^20.0.0",
     "typescript": "^5.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/K4dol/docmost-mcp.git"
+  },
+  "bugs": {
+    "url": "https://github.com/K4dol/docmost-mcp/issues"
   }
 }

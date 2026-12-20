@@ -1,6 +1,22 @@
 # Docmost MCP Server
 
-A Model Context Protocol (MCP) server for [Docmost](https://docmost.com/), enabling AI agents to search, create, modify, and organize documentation pages and spaces.
+A Model Context Protocol (MCP) server for [Docmost](https://docmost.com/), enabling AI agents to search, create, modify, and organize documentation pages and spaces – and to add files and images to pages.
+
+> This is a fork of [MrMartiniMo/docmost-mcp](https://github.com/MrMartiniMo/docmost-mcp) by Moritz Krause. It adds:
+>
+> - **`upload_attachment`** – put screenshots, PDFs and other files on a page
+> - **files and images survive `update_page`** – before, every update removed attachments from the page
+> - **HTTP mode + Docker image** – run one server next to Docmost instead of on every computer
+> - **local bridge** – clients on your computer upload local files to that server quickly
+> - task lists, automatic re-login, search fix, unit and integration tests
+
+## Who is this for?
+
+- You run Docmost (self-hosted or cloud) and want an AI assistant such as Claude to read and write your wiki.
+- You use an MCP client: Claude Desktop, Claude Code, or any other client that supports MCP.
+- Optional: you have a home server or VM with Docker and want the server to run there, next to Docmost.
+
+**Requirements**: Docmost with e-mail/password login (tested with 0.98.1), Node.js 18 or newer – or Docker for the server mode.
 
 ## Features
 
@@ -35,7 +51,7 @@ A Model Context Protocol (MCP) server for [Docmost](https://docmost.com/), enabl
 - **Task lists**: `- [ ]` / `- [x]` in Markdown become Docmost checklists.
 - **Automatic re-login**: when the Docmost session expires, the server logs in again and retries once.
 - **Smart Import API**: Uses Docmost's import API to ensure clean Markdown-to-ProseMirror conversion when creating pages.
-- **Child Preservation**: The `update_page` tool creates a new page ID but effectively simulates an in-place update by reparenting existing child pages to the new version.
+- **In-place updates**: `update_page` edits the page through Docmost's real-time collaboration, so the page ID, child pages and page history stay intact.
 - **Pagination Support**: Automatically handles pagination for large datasets (spaces, pages, groups).
 - **Filtered Responses**: API responses are filtered to include only relevant information, optimizing data transfer for agents.
 
@@ -66,7 +82,7 @@ Optional:
 | `MCP_HTTP_MAX_BODY_MB` | `70` | Largest request (Base64 makes files about 4/3 bigger) |
 | `MCP_UPLOAD_DIR` | – | Only allow `filePath` uploads from this folder. Over HTTP, `filePath` is disabled unless this is set |
 
-## usage with Claude Desktop / generic MCP Client
+## Usage with Claude Desktop / generic MCP Client
 
 Add the following to your MCP configuration (e.g. `claude_desktop_config.json`):
 
@@ -144,6 +160,14 @@ Clients can also connect directly over HTTP – then uploads work only for small
 
 **Security**: the token gives full access to everything the Docmost user can see and edit. Keep the port inside your LAN or VPN. Do not expose it to the internet without HTTPS and a proper authentication layer in front of it.
 
+## Known limitations
+
+- **`update_page` replaces the whole page.** Tables, callouts, toggle blocks (details), math blocks and diagrams (draw.io, Excalidraw) do not survive it yet – they become plain text. Text, headings, lists, task lists, code blocks, quotes, links, images and files do. Avoid `update_page` on pages with tables until this is fixed.
+- **Images pasted into a chat cannot be uploaded.** The AI only sees them; it never gets the file. Save the image and give the AI its path.
+- **Base64 uploads are for small files.** The AI has to write out every character, so use `filePath` (locally or through the bridge) for real files.
+- **Spaces cannot be created** through this server; create them in the Docmost UI.
+- Docmost replaces blanks in file names with `_`; `upload_attachment` returns the stored name.
+
 ## Development
 
 ```bash
@@ -166,4 +190,4 @@ The integration tests start the MCP server over stdio and HTTP and check uploads
 
 ## License
 
-MIT
+[MIT](LICENSE) – original work by Moritz Krause, changes in this fork by Martin Schramm.
