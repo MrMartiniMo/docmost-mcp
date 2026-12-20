@@ -4,7 +4,8 @@
   "description": "A Model Context Protocol (MCP) server for Docmost, allowing AI agents to manage documentation spaces and pages.",
   "main": "build/index.js",
   "bin": {
-    "docmost-mcp": "build/index.js"
+    "docmost-mcp": "build/index.js",
+    "docmost-mcp-bridge": "build/bridge.js"
   },
   "scripts": {
     "build": "tsc",

@@ -692,12 +692,15 @@ function createMcpServer(): McpServer {
           .string()
           .optional()
           .describe(
-            "Path of a file on the machine where this MCP server runs (~ allowed). Not available over HTTP unless MCP_UPLOAD_DIR is set.",
+            "Path of a file on the machine where this MCP server runs (~ allowed). Over HTTP only available through the local bridge (docmost-mcp-bridge) or with MCP_UPLOAD_DIR.",
           ),
         contentBase64: z
           .string()
           .optional()
-          .describe("File content as Base64 (or data URL). Requires fileName."),
+          .describe(
+          "File content as Base64 (or data URL). Requires fileName. Only for small files you created yourself " +
+            "(e.g. a generated SVG or CSV, up to about 100 KB); never re-encode existing files, use filePath instead.",
+        ),
         fileName: z
           .string()
           .optional()

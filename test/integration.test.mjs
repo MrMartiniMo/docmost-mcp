@@ -221,21 +221,39 @@ test("clear errors: unknown page, missing file, file too large", async () => {
   assert.match(big.error, /File too large \(2\.0 MB\)/);
 });
 
-test("HTTP mode: token required, Base64 upload works, filePath disabled", async () => {
+async function startHttpServer(port) {
   const server = spawn(process.execPath, [join(ROOT, "build/index.js")], {
     env: {
       ...env,
       MCP_TRANSPORT: "http",
-      MCP_HTTP_PORT: String(HTTP_PORT),
+      MCP_HTTP_PORT: String(port),
       MCP_AUTH_TOKEN: HTTP_TOKEN,
     },
     stdio: ["ignore", "ignore", "pipe"],
   });
+  await new Promise((resolve, reject) => {
+    server.stderr.on("data", (d) => String(d).includes("listening") && resolve());
+    server.on("exit", (code) => reject(new Error(`server exited with ${code}`)));
+  });
+  return server;
+}
+
+async function connectBridge(remoteUrl, token) {
+  const bridge = new Client({ name: "integration-test-bridge", version: "1.0.0" });
+  await bridge.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: [join(ROOT, "build/bridge.js")],
+      env: { PATH: process.env.PATH, MCP_REMOTE_URL: remoteUrl, MCP_AUTH_TOKEN: token },
+      stderr: "ignore",
+    }),
+  );
+  return bridge;
+}
+
+test("HTTP mode: token required, Base64 upload works, filePath disabled", async () => {
+  const server = await startHttpServer(HTTP_PORT);
   try {
-    await new Promise((resolve, reject) => {
-      server.stderr.on("data", (d) => String(d).includes("listening") && resolve());
-      server.on("exit", (code) => reject(new Error(`server exited with ${code}`)));
-    });
 
     const url = `http://127.0.0.1:${HTTP_PORT}/mcp`;
     const health = await fetch(`http://127.0.0.1:${HTTP_PORT}/health`);
@@ -266,7 +284,7 @@ test("HTTP mode: token required, Base64 upload works, filePath disabled", async 
       { pageId, filePath: "/etc/hostname" },
       httpClient,
     );
-    assert.match(byPath.error, /filePath is disabled/);
+    assert.match(byPath.error, /filePath is not available.*local bridge/);
     await httpClient.close();
   } finally {
     server.kill();
@@ -283,4 +301,53 @@ test("HTTP mode refuses to start without a token", async () => {
   const code = await new Promise((resolve) => server.on("exit", resolve));
   assert.equal(code, 1);
   assert.match(stderr, /MCP_AUTH_TOKEN is required/);
+});
+
+test("bridge: forwards tools and uploads local files by path", async () => {
+  const server = await startHttpServer(HTTP_PORT + 2);
+  // the bridge gets no Docmost credentials, only URL + token
+  const bridge = await connectBridge(`http://127.0.0.1:${HTTP_PORT + 2}/mcp`, HTTP_TOKEN);
+  try {
+    const { tools } = await bridge.listTools();
+    assert.equal(tools.length, (await client.listTools()).tools.length);
+    const upload = tools.find((t) => t.name === "upload_attachment");
+    assert.match(upload.inputSchema.properties.filePath.description, /user's computer/);
+
+    // ~600 KB file: far too big to pass through the chat as Base64
+    const localFile = join(tmp, "local photo.jpg");
+    const bytes = Buffer.alloc(600 * 1024, 7);
+    writeFileSync(localFile, bytes);
+    const result = await call("upload_attachment", { pageId, filePath: localFile, display: "none" }, bridge);
+    assert.equal(result.error, undefined, result.error);
+    // Docmost stores spaces in file names as "_"; the tool reports the stored name
+    assert.equal(result.fileName, "local_photo.jpg");
+    assert.equal(result.fileSize, bytes.length);
+
+    const missing = await call("upload_attachment", { pageId, filePath: join(tmp, "nope.png") }, bridge);
+    assert.match(missing.error, /File not found/);
+
+    // other tools are passed through unchanged
+    const page = await call("get_page", { pageId }, bridge);
+    assert.equal(page.data.id, pageId);
+  } finally {
+    await bridge.close();
+    server.kill();
+  }
+});
+
+test("bridge: clear errors for a wrong token or an unreachable server", async () => {
+  const server = await startHttpServer(HTTP_PORT + 3);
+  try {
+    const wrongToken = await connectBridge(`http://127.0.0.1:${HTTP_PORT + 3}/mcp`, "wrong-token");
+    const r1 = await call("get_page", { pageId }, wrongToken);
+    assert.match(r1.error, /Cannot reach the Docmost MCP server.*Check MCP_AUTH_TOKEN/);
+    await wrongToken.close();
+  } finally {
+    server.kill();
+  }
+
+  const offline = await connectBridge("http://127.0.0.1:9/mcp", HTTP_TOKEN);
+  const r2 = await call("get_page", { pageId }, offline);
+  assert.match(r2.error, /Cannot reach the Docmost MCP server at http:\/\/127\.0\.0\.1:9\/mcp/);
+  await offline.close();
 });

@@ -98,32 +98,49 @@ curl http://localhost:3100/health   # {"status":"ok"}
 
 If Docmost runs on the same Docker host, put both on the same network and use the internal address, e.g. `DOCMOST_API_URL=http://docmost:3000/api`. Download links in tool results still use Docmost's public `APP_URL`.
 
-**Connect a client**
+**Connect a client with the local bridge (recommended)**
 
-- **Claude Code**:
-  ```bash
-  claude mcp add --transport http docmost http://YOUR_SERVER:3100/mcp \
-    --header "Authorization: Bearer YOUR_TOKEN"
-  ```
-- **Claude Desktop** (needs a local bridge, [mcp-remote](https://www.npmjs.com/package/mcp-remote)):
+A server on another machine cannot read files on your computer, and sending a photo through the chat as Base64 is far too slow. The bridge solves that: your MCP client starts it locally, it forwards all tools to the server and reads files for `upload_attachment` itself. It needs only the server URL and token – your Docmost password stays on the server.
+
+```bash
+git clone <this repository> ~/.local/share/docmost-mcp
+cd ~/.local/share/docmost-mcp && npm install && npm run build
+```
+
+- **Claude Desktop** (`claude_desktop_config.json`):
   ```json
   {
     "mcpServers": {
       "docmost": {
-        "command": "npx",
-        "args": [
-          "-y", "mcp-remote", "http://YOUR_SERVER:3100/mcp",
-          "--allow-http", "--transport", "http-only",
-          "--header", "Authorization:${AUTH_HEADER}"
-        ],
-        "env": { "AUTH_HEADER": "Bearer YOUR_TOKEN" }
+        "command": "node",
+        "args": ["/home/YOUR_USER/.local/share/docmost-mcp/build/bridge.js"],
+        "env": {
+          "MCP_REMOTE_URL": "http://YOUR_SERVER:3100/mcp",
+          "MCP_AUTH_TOKEN": "YOUR_TOKEN"
+        }
       }
     }
   }
   ```
-  `--allow-http` is only needed for plain `http://` addresses in your LAN or VPN.
+- **Claude Code**:
+  ```bash
+  claude mcp add docmost -s user \
+    -e MCP_REMOTE_URL=http://YOUR_SERVER:3100/mcp -e MCP_AUTH_TOKEN=YOUR_TOKEN \
+    -- node ~/.local/share/docmost-mcp/build/bridge.js
+  ```
 
-**Uploads over HTTP**: the server cannot see files on your computer, so the AI sends them as `contentBase64`. That works well for documents and images up to a few MB; very large files are better uploaded in the Docmost UI.
+Then ask, for example: *"Upload ~/Pictures/diagram.png to the Docmost page 'Network'."*
+
+Bridge options: `MCP_UPLOAD_DIR` (only allow files from this folder), `MCP_UPLOAD_TIMEOUT_S` (default 300).
+
+**Without the bridge**
+
+Clients can also connect directly over HTTP – then uploads work only for small files the AI creates itself (`contentBase64`):
+
+- Claude Code: `claude mcp add --transport http docmost http://YOUR_SERVER:3100/mcp --header "Authorization: Bearer YOUR_TOKEN"`
+- Claude Desktop through [mcp-remote](https://www.npmjs.com/package/mcp-remote): `"command": "npx", "args": ["-y", "mcp-remote", "http://YOUR_SERVER:3100/mcp", "--allow-http", "--transport", "http-only", "--header", "Authorization:${AUTH_HEADER}"]` with `"env": { "AUTH_HEADER": "Bearer YOUR_TOKEN" }`
+
+**Known limit**: images pasted into a chat cannot be uploaded – the AI only sees them, it never gets the file. Save the image as a file and give the AI its path.
 
 **Security**: the token gives full access to everything the Docmost user can see and edit. Keep the port inside your LAN or VPN. Do not expose it to the internet without HTTPS and a proper authentication layer in front of it.
 

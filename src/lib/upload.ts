@@ -67,8 +67,9 @@ export async function readUploadSource(
 
   if (!options.allowFilePath) {
     throw new UploadError(
-      "filePath is disabled because this server runs over HTTP and cannot see your files. " +
-        "Send the file as contentBase64 with fileName instead (or set MCP_UPLOAD_DIR on the server).",
+      "filePath is not available: this server runs over HTTP on another machine and cannot see your files. " +
+        "Connect through the local bridge (docmost-mcp-bridge), which reads local files for you. " +
+        "Small generated files can be sent as contentBase64 with fileName.",
     );
   }
 

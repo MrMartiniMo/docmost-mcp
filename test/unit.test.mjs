@@ -152,7 +152,7 @@ test("readUploadSource: clear errors for bad input", async () => {
   await assert.rejects(readUploadSource({ filePath: tmpdir() }, opts), /Not a file/);
   await assert.rejects(
     readUploadSource({ filePath: "/etc/hostname" }, { allowFilePath: false }),
-    /filePath is disabled/,
+    /filePath is not available/,
   );
 });
 
