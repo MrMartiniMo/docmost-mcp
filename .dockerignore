@@ -1,0 +1,8 @@
+node_modules
+build
+test
+.git
+.env
+.env.*
+*.log
+mcp_config.json

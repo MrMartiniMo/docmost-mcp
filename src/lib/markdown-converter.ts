@@ -1,3 +1,5 @@
+import { nodeToHtml } from "./attachments.js";
+
 /**
  * Convert ProseMirror/TipTap JSON content to Markdown
  * Supports all Docmost-specific node types and extensions
@@ -108,14 +110,20 @@ export function convertProseMirrorToMarkdown(content: any): string {
         return "\n";
 
       case "image":
+        // Uploaded images keep their attachment link as HTML (survives update_page)
+        if (node.attrs?.attachmentId) return nodeToHtml(node);
         const imgAlt = node.attrs?.alt || "";
         const imgSrc = node.attrs?.src || "";
         const imgCaption = node.attrs?.caption || "";
         return `![${imgAlt}](${imgSrc})${imgCaption ? `\n*${imgCaption}*` : ""}`;
 
       case "video":
+        if (node.attrs?.attachmentId) return nodeToHtml(node);
         const videoSrc = node.attrs?.src || "";
         return `🎥 [Video](${videoSrc})`;
+
+      case "pdf":
+        return nodeToHtml(node);
 
       case "youtube":
         const youtubeUrl = node.attrs?.src || "";
@@ -160,9 +168,8 @@ export function convertProseMirrorToMarkdown(content: any): string {
         return `@${mentionLabel}`;
 
       case "attachment":
-        const attachmentName = node.attrs?.fileName || "attachment";
-        const attachmentUrl = node.attrs?.src || "";
-        return `📎 [${attachmentName}](${attachmentUrl})`;
+        // File card; kept as HTML so update_page can restore it unchanged
+        return nodeToHtml(node);
 
       case "drawio":
         return `📊 [Draw.io Diagram]`;

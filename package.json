@@ -1,16 +1,19 @@
 {
   "name": "docmost-mcp",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "A Model Context Protocol (MCP) server for Docmost, allowing AI agents to manage documentation spaces and pages.",
   "main": "build/index.js",
   "bin": {
-    "docmost-mcp": "build/index.js"
+    "docmost-mcp": "build/index.js",
+    "docmost-mcp-bridge": "build/bridge.js"
   },
   "scripts": {
     "build": "tsc",
     "start": "node build/index.js",
     "watch": "tsc --watch",
-    "inspector": "npx @modelcontextprotocol/inspector --config mcp_config.json"
+    "inspector": "npx @modelcontextprotocol/inspector --config mcp_config.json",
+    "test": "npm run build && node --test test/unit.test.mjs",
+    "test:integration": "npm run build && node --test --test-concurrency=1 test/integration.test.mjs"
   },
   "keywords": [
     "mcp",
@@ -29,6 +32,7 @@
     "@tiptap/core": "^3.18.0",
     "@tiptap/extension-image": "^3.18.0",
     "@tiptap/extension-link": "^3.18.0",
+    "@tiptap/extension-list": "^3.18.0",
     "@tiptap/html": "^3.18.0",
     "@tiptap/starter-kit": "^3.18.0",
     "@types/jsdom": "^27.0.0",
@@ -44,5 +48,12 @@
     "@types/form-data": "^2.5.0",
     "@types/node": "^20.0.0",
     "typescript": "^5.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/K4dol/docmost-mcp.git"
+  },
+  "bugs": {
+    "url": "https://github.com/K4dol/docmost-mcp/issues"
   }
 }

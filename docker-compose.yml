@@ -1,0 +1,13 @@
+# Run the Docmost MCP server as an HTTP service.
+#   cp .env.example .env   # fill in your values
+#   docker compose up -d --build
+#
+# Running on the same Docker host as Docmost? Join Docmost's network and use
+# the internal URL, e.g. DOCMOST_API_URL=http://docmost:3000/api (see README).
+services:
+  docmost-mcp:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "3100:3100"

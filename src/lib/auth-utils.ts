@@ -21,9 +21,11 @@ export async function getCollabToken(
     return response.data.data?.token || response.data.token;
   } catch (error) {
     if (axios.isAxiosError(error)) {
-      throw new Error(
+      const err: Error & { status?: number } = new Error(
         `Failed to get collab token: ${error.response?.status} ${error.response?.statusText} - ${JSON.stringify(error.response?.data)}`,
       );
+      err.status = error.response?.status;
+      throw err;
     }
     throw error;
   }
